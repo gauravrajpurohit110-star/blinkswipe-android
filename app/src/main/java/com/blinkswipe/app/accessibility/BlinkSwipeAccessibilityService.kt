@@ -74,12 +74,16 @@ class BlinkSwipeAccessibilityService : AccessibilityService(), BlinkEventBus.Lis
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
 
-        // Ignore our own overlay/app events
-        if (pkg == packageName) return
+        // Ignore our own overlay/app, SystemUI (Android 12+ green camera dot / notifications), and system dialogs
+        if (pkg == packageName || pkg == "com.android.systemui" || pkg == "android") return
 
-        // If user switched to another app, immediately stop camera & hide popup
+        // If user actually switched to another app, verify root window package too before stopping
         if (pkg != ShortsDetector.PKG_YOUTUBE && pkg != ShortsDetector.PKG_INSTAGRAM) {
-            if (isInShortFeed) {
+            val activePkg = rootInActiveWindow?.packageName?.toString()
+            if (activePkg == ShortsDetector.PKG_YOUTUBE || activePkg == ShortsDetector.PKG_INSTAGRAM) {
+                return
+            }
+            if (isInShortFeed && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 isInShortFeed = false
                 hideOverlay()
                 stopBlinkMode()
