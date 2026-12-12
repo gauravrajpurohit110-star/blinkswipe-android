@@ -7,9 +7,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.camera2.CaptureRequest
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Range
 import android.util.Size
 import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -39,10 +45,11 @@ class BlinkCameraService : LifecycleService() {
         private const val NOTIFICATION_ID = 4102
         const val ACTION_START = "com.blinkswipe.app.ACTION_START_CAMERA"
         const val ACTION_STOP = "com.blinkswipe.app.ACTION_STOP_CAMERA"
+        const val ACTION_RELOAD_CONFIG = "com.blinkswipe.app.ACTION_RELOAD_CONFIG"
 
-        private const val ACTIVE_INTERVAL_MS = 70L      // ~14 FPS when face is tracked
+        private const val ACTIVE_INTERVAL_MS = 30L      // ~25-30 FPS when face is tracked
         private const val IDLE_INTERVAL_MS = 250L       // ~4 FPS when searching for face
-        private const val IDLE_THRESHOLD_MS = 4_000L
+        private const val IDLE_THRESHOLD_MS = 3_500L
         private const val AUTO_SLEEP_MS = 60_000L       // Auto-stop after 60s without face
 
         fun start(context: Context) {
@@ -58,13 +65,25 @@ class BlinkCameraService : LifecycleService() {
             }
             context.startService(intent)
         }
+
+        fun reloadConfig(context: Context) {
+            if (!BlinkEventBus.isCameraRunning) return
+            val intent = Intent(context, BlinkCameraService::class.java).apply {
+                action = ACTION_RELOAD_CONFIG
+            }
+            context.startService(intent)
+        }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var cameraExecutor: ExecutorService
     private lateinit var faceDetector: FaceDetector
     private lateinit var blinkDetector: BlinkDetector
     private var cameraProvider: ProcessCameraProvider? = null
+    private var cameraBound = false
 
+    @Volatile
+    private var isProcessingFrame = false
     private var lastProcessedMs = 0L
     private var lastFaceSeenMs = 0L
     private var isCurrentlyTrackingFace = false
@@ -77,7 +96,7 @@ class BlinkCameraService : LifecycleService() {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-            .setMinFaceSize(0.25f)
+            .setMinFaceSize(0.20f)
             .build()
         faceDetector = FaceDetection.getClient(options)
 
@@ -89,9 +108,18 @@ class BlinkCameraService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_RELOAD_CONFIG -> {
+                blinkDetector.updateConfig(
+                    mode = Prefs.getTriggerMode(this),
+                    closeThreshold = Prefs.getCloseThreshold(this)
+                )
+                return START_NOT_STICKY
+            }
         }
 
         blinkDetector.updateConfig(
@@ -99,25 +127,28 @@ class BlinkCameraService : LifecycleService() {
             closeThreshold = Prefs.getCloseThreshold(this)
         )
 
-        val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        if (!cameraBound) {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
 
-        lastFaceSeenMs = System.currentTimeMillis()
-        BlinkEventBus.notifyCameraRunning(true)
-        BlinkEventBus.notifyState(BlinkEventBus.CameraState.SEARCHING_FACE)
-        startCamera()
+            lastFaceSeenMs = System.currentTimeMillis()
+            BlinkEventBus.notifyCameraRunning(true)
+            BlinkEventBus.notifyState(BlinkEventBus.CameraState.SEARCHING_FACE)
+            startCamera()
+        }
 
         return START_NOT_STICKY
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
@@ -133,11 +164,17 @@ class BlinkCameraService : LifecycleService() {
                 )
                 .build()
 
-            val imageAnalysis = ImageAnalysis.Builder()
+            val analysisBuilder = ImageAnalysis.Builder()
                 .setResolutionSelector(resolutionSelector)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .build()
 
+            // Prefer 20-30 FPS to prevent low-light motion blur on front camera
+            Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
+                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                Range(20, 30)
+            )
+
+            val imageAnalysis = analysisBuilder.build()
             imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                 analyzeFrame(imageProxy)
             }
@@ -149,6 +186,7 @@ class BlinkCameraService : LifecycleService() {
                     CameraSelector.DEFAULT_FRONT_CAMERA,
                     imageAnalysis
                 )
+                cameraBound = true
             } catch (_: Exception) {
                 stopSelf()
             }
@@ -157,13 +195,17 @@ class BlinkCameraService : LifecycleService() {
 
     @OptIn(ExperimentalGetImage::class)
     private fun analyzeFrame(imageProxy: ImageProxy) {
+        if (isProcessingFrame) {
+            imageProxy.close()
+            return
+        }
+
         val now = System.currentTimeMillis()
         val timeSinceFace = now - lastFaceSeenMs
 
-        // Auto-sleep if no face detected for 60s to preserve battery
         if (timeSinceFace > AUTO_SLEEP_MS) {
             imageProxy.close()
-            stopSelf()
+            mainHandler.post { stopSelf() }
             return
         }
 
@@ -184,6 +226,7 @@ class BlinkCameraService : LifecycleService() {
             return
         }
 
+        isProcessingFrame = true
         lastProcessedMs = now
         val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
 
@@ -223,12 +266,14 @@ class BlinkCameraService : LifecycleService() {
                 }
             }
             .addOnCompleteListener {
+                isProcessingFrame = false
                 imageProxy.close()
             }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        cameraBound = false
         BlinkEventBus.notifyCameraRunning(false)
         cameraProvider?.unbindAll()
         faceDetector.close()

@@ -4,10 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 
 enum class TriggerMode(val label: String, val description: String) {
-    DOUBLE_BLINK("Double Blink", "Two quick intentional blinks (most accurate)"),
-    SLOW_BLINK("Slow Blink", "Hold eyes closed for ~0.4s then open"),
-    RIGHT_WINK("Right Wink", "Wink your right eye"),
-    LEFT_WINK("Left Wink", "Wink your left eye");
+    DOUBLE_BLINK("Double Blink", "Two quick blinks • Swipes instantly on 2nd blink"),
+    SLOW_BLINK("Slow Blink", "Hold eyes closed ~0.3s • Swipes instantly"),
+    SINGLE_BLINK("Single Blink (Instant)", "Swipes immediately on a single blink"),
+    RIGHT_WINK("Right Wink", "Wink your right eye • Swipes instantly"),
+    LEFT_WINK("Left Wink", "Wink your left eye • Swipes instantly");
 
     companion object {
         fun fromName(name: String?): TriggerMode =
@@ -48,12 +49,12 @@ object Prefs {
     }
 
     fun getCloseThreshold(context: Context): Float =
-        prefs(context).getFloat(KEY_CLOSE_THRESHOLD, 0.28f)
+        prefs(context).getFloat(KEY_CLOSE_THRESHOLD, 0.38f)
 
     fun setCloseThreshold(context: Context, value: Float) {
-        prefs(context).edit().putFloat(KEY_CLOSE_THRESHOLD, value.coerceIn(0.15f, 0.45f)).apply()
+        prefs(context).edit().putFloat(KEY_CLOSE_THRESHOLD, value.coerceIn(0.20f, 0.55f)).apply()
     }
 
     fun getSwipeDurationMs(context: Context): Long =
-        prefs(context).getLong(KEY_SWIPE_DURATION, 230L)
+        prefs(context).getLong(KEY_SWIPE_DURATION, 135L)
 }

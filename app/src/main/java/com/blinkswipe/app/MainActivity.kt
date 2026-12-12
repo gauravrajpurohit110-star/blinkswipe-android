@@ -78,6 +78,7 @@ class MainActivity : AppCompatActivity(), BlinkEventBus.Listener {
         when (Prefs.getTriggerMode(this)) {
             TriggerMode.DOUBLE_BLINK -> binding.rbDoubleBlink.isChecked = true
             TriggerMode.SLOW_BLINK -> binding.rbSlowBlink.isChecked = true
+            TriggerMode.SINGLE_BLINK -> binding.rbSingleBlink.isChecked = true
             TriggerMode.RIGHT_WINK -> binding.rbRightWink.isChecked = true
             TriggerMode.LEFT_WINK -> binding.rbLeftWink.isChecked = true
         }
@@ -85,11 +86,25 @@ class MainActivity : AppCompatActivity(), BlinkEventBus.Listener {
         binding.rgTriggerMode.setOnCheckedChangeListener { _, checkedId ->
             val mode = when (checkedId) {
                 R.id.rbSlowBlink -> TriggerMode.SLOW_BLINK
+                R.id.rbSingleBlink -> TriggerMode.SINGLE_BLINK
                 R.id.rbRightWink -> TriggerMode.RIGHT_WINK
                 R.id.rbLeftWink -> TriggerMode.LEFT_WINK
                 else -> TriggerMode.DOUBLE_BLINK
             }
             Prefs.setTriggerMode(this, mode)
+            BlinkCameraService.reloadConfig(this)
+        }
+
+        // Sensitivity Slider
+        val currentThresh = Prefs.getCloseThreshold(this).coerceIn(0.22f, 0.52f)
+        binding.sliderSensitivity.value = currentThresh
+        binding.tvSensitivityLabel.text = "Blink Sensitivity: ${(currentThresh * 100).toInt()}% (higher = easier trigger)"
+        binding.sliderSensitivity.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) {
+                Prefs.setCloseThreshold(this, value)
+                binding.tvSensitivityLabel.text = "Blink Sensitivity: ${(value * 100).toInt()}% (higher = easier trigger)"
+                BlinkCameraService.reloadConfig(this)
+            }
         }
 
         // App toggles

@@ -72,7 +72,10 @@ class BlinkSwipeAccessibilityService : AccessibilityService(), BlinkEventBus.Lis
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val pkg = event.packageName?.toString()
+        val pkg = event.packageName?.toString() ?: return
+
+        // Ignore our own overlay/app events
+        if (pkg == packageName) return
 
         // If user switched to another app, immediately stop camera & hide popup
         if (pkg != ShortsDetector.PKG_YOUTUBE && pkg != ShortsDetector.PKG_INSTAGRAM) {
@@ -318,10 +321,10 @@ class BlinkSwipeAccessibilityService : AccessibilityService(), BlinkEventBus.Lis
 
     private fun performSwipeUp() {
         updateScreenMetrics()
-        val xJitter = Random.nextInt(-25, 26)
+        val xJitter = Random.nextInt(-20, 21)
         val x = (screenWidth * 0.5f) + xJitter
-        val startY = screenHeight * 0.76f
-        val endY = screenHeight * 0.24f
+        val startY = screenHeight * 0.72f
+        val endY = screenHeight * 0.26f
 
         val path = Path().apply {
             moveTo(x, startY)

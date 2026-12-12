@@ -112,30 +112,55 @@
                         android:id="@+id/rbDoubleBlink"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Double Blink (Recommended • Zero false swipes)"
+                        android:text="Double Blink (Instant on 2nd blink)"
                         android:textColor="@color/text_primary" />
 
                     <RadioButton
                         android:id="@+id/rbSlowBlink"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Slow Blink (Hold eyes closed ~0.4s)"
+                        android:text="Slow Blink (Hold eyes closed ~0.3s)"
+                        android:textColor="@color/text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbSingleBlink"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="Single Blink (Instant on every blink)"
                         android:textColor="@color/text_primary" />
 
                     <RadioButton
                         android:id="@+id/rbRightWink"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Right Wink"
+                        android:text="Right Wink (Instant)"
                         android:textColor="@color/text_primary" />
 
                     <RadioButton
                         android:id="@+id/rbLeftWink"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Left Wink"
+                        android:text="Left Wink (Instant)"
                         android:textColor="@color/text_primary" />
                 </RadioGroup>
+
+                <TextView
+                    android:id="@+id/tvSensitivityLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Blink Sensitivity: 38%"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderSensitivity"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:stepSize="0.02"
+                    android:value="0.38"
+                    android:valueFrom="0.22"
+                    android:valueTo="0.52" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

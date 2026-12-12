@@ -3,23 +3,28 @@ package com.blinkswipe.app
 import kotlin.math.abs
 
 /**
- * Hysteresis-based blink & wink state machine designed to eliminate false triggers
- * from normal involuntary blinks (~100-150ms) or head turns.
+ * Adaptive, instant-trigger blink & wink detector.
+ *
+ * Key improvements over fixed-threshold detectors:
+ * 1. Tracks an EMA baseline of open-eye probability so dim lighting / looking down still works.
+ * 2. Triggers IMMEDIATELY on the confirming close/hold frame instead of waiting for eye re-open.
+ * 3. Allows natural downward head tilt (headEulerX down to -42 deg) when holding a phone.
  */
 class BlinkDetector(
     private var mode: TriggerMode = TriggerMode.DOUBLE_BLINK,
-    private var closeThreshold: Float = 0.28f
+    private var closeThreshold: Float = 0.38f
 ) {
-    private val openThreshold: Float
-        get() = (closeThreshold + 0.30f).coerceAtMost(0.75f)
-
     private var lastTriggerTimeMs = 0L
-    private val cooldownMs = 1200L
+    private val cooldownMs = 1000L
 
-    // Double-blink / slow-blink state
+    // Adaptive open-eye baseline
+    private var openBaseline = 0.85f
+
+    // Blink state
     private var eyesClosedStartMs = 0L
     private var areEyesClosed = false
     private var firstBlinkEndMs = 0L
+    private var waitingForSecondOpen = false
 
     // Wink state
     private var winkStartMs = 0L
@@ -37,13 +42,11 @@ class BlinkDetector(
         eyesClosedStartMs = 0L
         areEyesClosed = false
         firstBlinkEndMs = 0L
+        waitingForSecondOpen = false
         winkStartMs = 0L
         isWinking = false
     }
 
-    /**
-     * Returns true when an intentional blink/wink gesture is completed.
-     */
     fun process(
         leftOpen: Float?,
         rightOpen: Float?,
@@ -53,29 +56,31 @@ class BlinkDetector(
     ): Boolean {
         if (leftOpen == null || rightOpen == null) return false
 
-        // Ignore when user looks away (reduces false positives when turning head)
-        if (abs(headEulerY) > 28f || abs(headEulerX) > 25f) {
-            reset()
+        // Allow natural downward tilt (-42..+30 deg) and moderate yaw (-35..+35 deg)
+        if (abs(headEulerY) > 35f || headEulerX < -42f || headEulerX > 30f) {
             return false
+        }
+
+        val avgOpen = (leftOpen + rightOpen) * 0.5f
+
+        // Update open-eye baseline slowly when eyes are clearly open
+        if (leftOpen > 0.58f && rightOpen > 0.58f) {
+            openBaseline = openBaseline * 0.92f + avgOpen * 0.08f
         }
 
         if (nowMs - lastTriggerTimeMs < cooldownMs) {
             return false
         }
 
+        val effectiveClose = maxOf(closeThreshold, openBaseline * 0.50f).coerceIn(0.25f, 0.52f)
+        val effectiveOpen = (effectiveClose + 0.15f).coerceAtMost(0.75f)
+
         val triggered = when (mode) {
-            TriggerMode.DOUBLE_BLINK -> processDoubleBlink(leftOpen, rightOpen, nowMs)
-            TriggerMode.SLOW_BLINK -> processSlowBlink(leftOpen, rightOpen, nowMs)
-            TriggerMode.RIGHT_WINK -> processWink(
-                targetEye = rightOpen,
-                otherEye = leftOpen,
-                nowMs = nowMs
-            )
-            TriggerMode.LEFT_WINK -> processWink(
-                targetEye = leftOpen,
-                otherEye = rightOpen,
-                nowMs = nowMs
-            )
+            TriggerMode.DOUBLE_BLINK -> processDoubleBlink(avgOpen, effectiveClose, effectiveOpen, nowMs)
+            TriggerMode.SLOW_BLINK -> processSlowBlink(avgOpen, effectiveClose, effectiveOpen, nowMs)
+            TriggerMode.SINGLE_BLINK -> processSingleBlink(avgOpen, effectiveClose, effectiveOpen, nowMs)
+            TriggerMode.RIGHT_WINK -> processWink(rightOpen, leftOpen, effectiveClose, effectiveOpen, nowMs)
+            TriggerMode.LEFT_WINK -> processWink(leftOpen, rightOpen, effectiveClose, effectiveOpen, nowMs)
         }
 
         if (triggered) {
@@ -85,64 +90,103 @@ class BlinkDetector(
         return triggered
     }
 
-    private fun processDoubleBlink(leftOpen: Float, rightOpen: Float, nowMs: Long): Boolean {
-        val bothClosed = leftOpen < closeThreshold && rightOpen < closeThreshold
-        val bothOpen = leftOpen > openThreshold && rightOpen > openThreshold
+    private fun processDoubleBlink(
+        avgOpen: Float,
+        closeThresh: Float,
+        openThresh: Float,
+        nowMs: Long
+    ): Boolean {
+        val isClosed = avgOpen < closeThresh
+        val isOpen = avgOpen > openThresh
 
-        if (!areEyesClosed && bothClosed) {
+        if (!areEyesClosed && isClosed) {
             areEyesClosed = true
             eyesClosedStartMs = nowMs
-        } else if (areEyesClosed && bothOpen) {
+
+            // Instant trigger on the 2nd blink close!
+            if (firstBlinkEndMs > 0L && (nowMs - firstBlinkEndMs) in 50L..900L) {
+                return true
+            }
+        } else if (areEyesClosed && isOpen) {
             val closedDuration = nowMs - eyesClosedStartMs
             areEyesClosed = false
 
-            // Valid intentional blink: 60ms..480ms
-            if (closedDuration in 60L..480L) {
-                if (firstBlinkEndMs > 0L && (nowMs - firstBlinkEndMs) in 80L..950L) {
-                    return true
-                }
+            // First blink completed (40ms..500ms)
+            if (closedDuration in 40L..500L) {
                 firstBlinkEndMs = nowMs
             } else {
                 firstBlinkEndMs = 0L
             }
         }
 
-        // Expire first blink if user didn't blink a second time within window
-        if (firstBlinkEndMs > 0L && !areEyesClosed && (nowMs - firstBlinkEndMs) > 950L) {
+        if (firstBlinkEndMs > 0L && !areEyesClosed && (nowMs - firstBlinkEndMs) > 900L) {
             firstBlinkEndMs = 0L
         }
         return false
     }
 
-    private fun processSlowBlink(leftOpen: Float, rightOpen: Float, nowMs: Long): Boolean {
-        val bothClosed = leftOpen < closeThreshold && rightOpen < closeThreshold
-        val bothOpen = leftOpen > openThreshold && rightOpen > openThreshold
+    private fun processSlowBlink(
+        avgOpen: Float,
+        closeThresh: Float,
+        openThresh: Float,
+        nowMs: Long
+    ): Boolean {
+        val isClosed = avgOpen < closeThresh
+        val isOpen = avgOpen > openThresh
 
-        if (!areEyesClosed && bothClosed) {
+        if (!areEyesClosed && isClosed) {
             areEyesClosed = true
             eyesClosedStartMs = nowMs
-        } else if (areEyesClosed && bothOpen) {
-            val closedDuration = nowMs - eyesClosedStartMs
+        } else if (areEyesClosed && isClosed) {
+            // Instant trigger as soon as hold duration (300ms) is reached!
+            if (nowMs - eyesClosedStartMs >= 300L) {
+                return true
+            }
+        } else if (areEyesClosed && isOpen) {
             areEyesClosed = false
-            // Deliberate slow blink: 360ms..1200ms (normal involuntary blink is ~120ms)
-            return closedDuration in 360L..1200L
         }
         return false
     }
 
-    private fun processWink(targetEye: Float, otherEye: Float, nowMs: Long): Boolean {
-        val winkingNow = targetEye < closeThreshold && otherEye > openThreshold
-        val bothOpen = targetEye > openThreshold && otherEye > openThreshold
+    private fun processSingleBlink(
+        avgOpen: Float,
+        closeThresh: Float,
+        openThresh: Float,
+        nowMs: Long
+    ): Boolean {
+        val isClosed = avgOpen < closeThresh
+        val isOpen = avgOpen > openThresh
+
+        if (!areEyesClosed && isClosed) {
+            areEyesClosed = true
+            eyesClosedStartMs = nowMs
+            // Trigger immediately on confirmed close
+            return true
+        } else if (areEyesClosed && isOpen) {
+            areEyesClosed = false
+        }
+        return false
+    }
+
+    private fun processWink(
+        targetEye: Float,
+        otherEye: Float,
+        closeThresh: Float,
+        openThresh: Float,
+        nowMs: Long
+    ): Boolean {
+        val winkingNow = targetEye < closeThresh && otherEye > openThresh
+        val bothOpen = targetEye > openThresh && otherEye > openThresh
 
         if (!isWinking && winkingNow) {
             isWinking = true
             winkStartMs = nowMs
-        } else if (isWinking && bothOpen) {
-            val winkDuration = nowMs - winkStartMs
-            isWinking = false
-            return winkDuration in 140L..900L
-        } else if (isWinking && targetEye < closeThreshold && otherEye < closeThreshold) {
-            // Both eyes closed -> normal blink, cancel wink
+        } else if (isWinking && winkingNow) {
+            // Instant trigger as soon as wink is held >= 100ms
+            if (nowMs - winkStartMs >= 100L) {
+                return true
+            }
+        } else if (isWinking && (bothOpen || (targetEye < closeThresh && otherEye < closeThresh))) {
             isWinking = false
         }
         return false
