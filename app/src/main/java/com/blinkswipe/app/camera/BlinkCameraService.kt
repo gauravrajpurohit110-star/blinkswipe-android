@@ -7,16 +7,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Range
 import android.util.Size
+import android.widget.Toast
 import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -46,15 +44,17 @@ class BlinkCameraService : LifecycleService() {
         const val ACTION_START = "com.blinkswipe.app.ACTION_START_CAMERA"
         const val ACTION_STOP = "com.blinkswipe.app.ACTION_STOP_CAMERA"
         const val ACTION_RELOAD_CONFIG = "com.blinkswipe.app.ACTION_RELOAD_CONFIG"
+        private const val EXTRA_ALLOW_BRIDGE = "allow_bridge"
 
         private const val ACTIVE_INTERVAL_MS = 30L      // ~25-30 FPS when face is tracked
         private const val IDLE_INTERVAL_MS = 250L       // ~4 FPS when searching for face
         private const val IDLE_THRESHOLD_MS = 3_500L
         private const val AUTO_SLEEP_MS = 60_000L       // Auto-stop after 60s without face
 
-        fun start(context: Context) {
+        fun start(context: Context, allowBridgeFallback: Boolean = true) {
             val intent = Intent(context, BlinkCameraService::class.java).apply {
                 action = ACTION_START
+                putExtra(EXTRA_ALLOW_BRIDGE, allowBridgeFallback)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -81,6 +81,8 @@ class BlinkCameraService : LifecycleService() {
     private lateinit var blinkDetector: BlinkDetector
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraBound = false
+    private var allowBridgeFallback = true
+    private var bridgeLaunched = false
 
     @Volatile
     private var isProcessingFrame = false
@@ -122,12 +124,15 @@ class BlinkCameraService : LifecycleService() {
             }
         }
 
+        allowBridgeFallback = intent?.getBooleanExtra(EXTRA_ALLOW_BRIDGE, true) ?: true
+
         blinkDetector.updateConfig(
             mode = Prefs.getTriggerMode(this),
             closeThreshold = Prefs.getCloseThreshold(this)
         )
 
         if (!cameraBound) {
+            bridgeLaunched = false
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -148,7 +153,6 @@ class BlinkCameraService : LifecycleService() {
         return START_NOT_STICKY
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
     private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
@@ -164,33 +168,48 @@ class BlinkCameraService : LifecycleService() {
                 )
                 .build()
 
-            val analysisBuilder = ImageAnalysis.Builder()
+            val imageAnalysis = ImageAnalysis.Builder()
                 .setResolutionSelector(resolutionSelector)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
 
-            // Prefer 20-30 FPS to prevent low-light motion blur on front camera
-            Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
-                CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                Range(20, 30)
-            )
-
-            val imageAnalysis = analysisBuilder.build()
             imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
                 analyzeFrame(imageProxy)
             }
 
             try {
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                val camera = provider.bindToLifecycle(
                     this,
                     CameraSelector.DEFAULT_FRONT_CAMERA,
                     imageAnalysis
                 )
                 cameraBound = true
-            } catch (_: Exception) {
-                stopSelf()
+
+                camera.cameraInfo.cameraState.observe(this) { state ->
+                    val err = state.error
+                    if (err != null) {
+                        handleCameraError("Camera error ${err.code}")
+                    }
+                }
+            } catch (e: Exception) {
+                handleCameraError(e.message ?: e.javaClass.simpleName)
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun handleCameraError(reason: String) {
+        if (allowBridgeFallback && !bridgeLaunched) {
+            bridgeLaunched = true
+            cameraBound = false
+            val bridgeIntent = Intent(this, CameraBridgeActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
+            startActivity(bridgeIntent)
+            return
+        }
+        Toast.makeText(this, "BlinkSwipe: $reason", Toast.LENGTH_SHORT).show()
+        stopSelf()
     }
 
     @OptIn(ExperimentalGetImage::class)

@@ -34,6 +34,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".camera.CameraBridgeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.BlinkSwipe.Transparent" />
+
         <service
             android:name=".accessibility.BlinkSwipeAccessibilityService"
             android:exported="false"
