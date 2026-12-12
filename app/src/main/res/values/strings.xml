@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BlinkSwipe</string>
+    <string name="accessibility_service_label">BlinkSwipe Hands-Free</string>
+    <string name="accessibility_service_description">Detects YouTube Shorts and Instagram Reels to show a quick toggle popup and lets you swipe to the next video using intentional eye blinks.</string>
+</resources>
