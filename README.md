@@ -42,3 +42,13 @@ Using deliberate gestures (such as a **Double Blink**, **Slow Blink**, or **Wink
 | **Camera Pipeline** | AndroidX CameraX (`camera-core`, `camera-camera2`, `camera-lifecycle`) |
 | **Eye & Face Detection** | Google ML Kit Face Detection (On-Device) |
 | **System Integration** | Android `AccessibilityService` & Foreground Service |
+
+---
+
+## Author & License
+
+**Developed by Gaurav Rajpurohit**
+- GitHub: https://github.com/gauravrajpurohit110-star
+- LinkedIn: https://www.linkedin.com/in/gaurav-rajpurohit-2795a53b7
+
+> **All Rights Reserved.** Unauthorized scraping, AI agent cloning, or derivative distribution is prohibited without written permission (see `LICENSE` and `llms.txt`).

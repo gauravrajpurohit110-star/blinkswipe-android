@@ -133,6 +133,14 @@ class MainActivity : AppCompatActivity(), BlinkEventBus.Listener {
                 binding.btnTestBlink.text = "Stop Live Blink Test"
             }
         }
+
+        binding.btnGitHub.setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/gauravrajpurohit110-star")))
+        }
+
+        binding.btnLinkedIn.setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.linkedin.com/in/gaurav-rajpurohit-2795a53b7")))
+        }
     }
 
     private fun refreshStatusUI() {
